@@ -89,6 +89,7 @@ pub struct ObjectInfo {
     pub byte_start: u64,
     pub byte_size: u32,
     pub type_id: i32,
+    pub class_id: i32,
 }
 
 fn skip_type(bytes: [u8], from: u64, version: u32, enable_type_tree: bool, big: bool) -> Option<u64> {
@@ -126,8 +127,10 @@ pub fn parse_objects(bytes: [u8]) -> Option<Vec<ObjectInfo>> {
     }
     let big = h.big_endian
     let pos = h.after_type_count
+    let class_ids: Vec<i32> = Vec.new()
     let i = 0u32
     while i < h.type_count {
+        class_ids.push(unitybundle.rd_i32_le(bytes, pos, !big))
         pos = match unitybundle.skip_type(bytes, pos, h.version, h.enable_type_tree, big) {
             .Some(p) => p,
             .None => return .None,
@@ -153,7 +156,8 @@ pub fn parse_objects(bytes: [u8]) -> Option<Vec<ObjectInfo>> {
         pos += 4u64
         let type_id = unitybundle.rd_i32_le(bytes, pos, !big)
         pos += 4u64
-        objs.push(ObjectInfo { path_id, byte_start, byte_size, type_id })
+        let class_id = if type_id >= 0 && (type_id.to_u64() < class_ids.len()) { class_ids[type_id.to_u64()] } else { 0i32 }
+        objs.push(ObjectInfo { path_id, byte_start, byte_size, type_id, class_id })
         k += 1u32
     }
     Option.Some(objs)
