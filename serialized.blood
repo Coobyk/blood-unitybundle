@@ -1,0 +1,81 @@
+namespace unitybundle
+
+// SerializedFile header reader (Unity's per-asset serialized file inside a
+// UnityFS payload). Mirrors the head of UnityPy's SerializedFile parser.
+
+pub struct SerializedHeader {
+    pub metadata_size: u32,
+    pub file_size: u64,
+    pub version: u32,
+    pub data_offset: u64,
+    pub big_endian: bool,
+    pub unity_version: str,
+    pub target_platform: i32,
+    pub enable_type_tree: bool,
+    pub type_count: u32,
+    pub meta_start: u64,
+}
+
+fn rd_u32_le(bytes: [u8], pos: u64, big: bool) -> u32 {
+    if big { std.bytes.load_u32_be(bytes, pos) } else { std.bytes.load_u32_le(bytes, pos) }
+}
+
+fn rd_i32_le(bytes: [u8], pos: u64, big: bool) -> i32 {
+    let v = unitybundle.rd_u32_le(bytes, pos, big)
+    v.to_i32()
+}
+
+pub fn parse_header(bytes: [u8]) -> Option<SerializedHeader> {
+    if bytes.len < 48u64 { return .None }
+    // first 16 bytes are only valid in the file's own endianness; Unity writes
+    // metadata_size/file_size/version/data_offset big-endian for the main header.
+    let metadata_size0 = std.bytes.load_u32_be(bytes, 0u64)
+    let version = std.bytes.load_u32_be(bytes, 8u64)
+    if version < 9u32 || version > 40u32 { return .None }
+    let big = bytes[16] == 0u8
+    let pos = 20u64
+    let metadata_size = if version >= 22u32 { unitybundle.rd_u32_le(bytes, pos, big) } else { metadata_size0 }
+    if version >= 22u32 { pos += 4u64 }
+    let file_size = if version >= 22u32 {
+        let lo = unitybundle.rd_u32_le(bytes, pos, big).to_u64()
+        let hi = unitybundle.rd_u32_le(bytes, pos + 4u64, big).to_u64()
+        pos += 8u64
+        (hi << 32u32) | lo
+    } else {
+        std.bytes.load_u32_be(bytes, 4u64).to_u64()
+    }
+    let data_offset = if version >= 22u32 {
+        let lo = unitybundle.rd_u32_le(bytes, pos, big).to_u64()
+        let hi = unitybundle.rd_u32_le(bytes, pos + 4u64, big).to_u64()
+        pos += 8u64
+        (hi << 32u32) | lo
+    } else {
+        std.bytes.load_u32_be(bytes, 12u64).to_u64()
+    }
+    if version >= 22u32 { pos += 8u64 }
+    let meta_start = pos
+    // unity version cstr
+    let vstart = pos
+    while pos < bytes.len && bytes[pos] != 0u8 { pos += 1u64 }
+    if pos >= bytes.len { return .None }
+    let unity_version = std.text.from_utf8_slice(bytes[vstart..pos]) ?? ""
+    pos += 1u64
+    if pos + 9u64 > bytes.len { return .None }
+    let target_platform = unitybundle.rd_i32_le(bytes, pos, !big)
+    pos += 4u64
+    let enable_type_tree = bytes[pos] != 0u8
+    pos += 1u64
+    let type_count = unitybundle.rd_u32_le(bytes, pos, !big)
+    Option.Some(SerializedHeader {
+        metadata_size,
+        file_size,
+        version,
+        data_offset,
+        big_endian: big,
+        unity_version,
+        target_platform,
+        enable_type_tree,
+        type_count,
+        meta_start,
+    })
+}
