@@ -7,7 +7,17 @@ test "reads a real UnityFS bundle payload when the game files are present" {
             let bytes = std.sys.Fs.read(path)?
             let payload = unitybundle.read_payload(bytes.view_of())
             match payload {
-                .Some(p) => assert p.len() > 0u64,
+                .Some(p) => {
+                    assert p.len() > 0u64
+                    match unitybundle.parse_header(p.view_of()) {
+                        .Some(h) => {
+                            assert h.version == 22u32
+                            assert h.type_count > 0u32
+                            assert h.unity_version.len() > 0u64
+                        },
+                        .None => assert false,
+                    }
+                },
                 .None => assert false,
             }
         }

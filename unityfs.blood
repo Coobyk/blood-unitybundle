@@ -63,6 +63,10 @@ pub fn parse(bytes: [u8]) -> Option<UnityFs> {
     }
     if pos + bsize.to_u64() > bytes.len { return .None }
     let blocks_info_offset = pos
+    let doff = pos + bsize.to_u64()
+    if ((flags & 0x200) != 0u32) && ((doff % 16u64) != 0u64) {
+        doff = doff + (16u64 - (doff % 16u64))
+    }
     Option.Some(UnityFs {
         version,
         unity_version,
@@ -72,7 +76,7 @@ pub fn parse(bytes: [u8]) -> Option<UnityFs> {
         blocks_info_uncompressed: busize,
         flags,
         blocks: Vec.new<Block>(),
-        data_offset: pos + bsize.to_u64(),
+        data_offset: doff,
         blocks_info_offset: pos,
     })
 }
