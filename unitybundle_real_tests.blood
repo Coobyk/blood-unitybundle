@@ -17,6 +17,10 @@ test "reads a real UnityFS bundle payload when the game files are present" {
                         },
                         .None => assert false,
                     }
+                    match unitybundle.parse_objects(p.view_of()) {
+                        .Some(objs) => assert objs.len() == 2u64,
+                        .None => assert false,
+                    }
                 },
                 .None => assert false,
             }
