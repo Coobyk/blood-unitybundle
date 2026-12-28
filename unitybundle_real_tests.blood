@@ -1,0 +1,15 @@
+namespace unitybundle
+
+test "reads a real UnityFS bundle payload when the game files are present" {
+    let path = "game/data/noarch/game/Hollow Knight Silksong_Data/StreamingAssets/aa/StandaloneLinux64/vibrationstatic_assets_.bundle"
+    provide { std.sys.Host } {
+        if (std.sys.Fs.exists(path) ?? false) {
+            let bytes = std.sys.Fs.read(path)?
+            let payload = unitybundle.read_payload(bytes.view_of())
+            match payload {
+                .Some(p) => assert p.len() > 0u64,
+                .None => assert false,
+            }
+        }
+    }
+}

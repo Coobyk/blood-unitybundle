@@ -1,0 +1,52 @@
+namespace unitybundle
+
+// LZ4 block format decompressor (the compression UnityFS bundles use).
+pub fn lz4_block_decompress(src: [u8], mut dst: Vec<u8>) -> bool {
+    let ip = 0u64
+    let n = src.len()
+    while ip < n {
+        let token = src[ip].to_u32()
+        ip += 1u64
+        let lit_len = token >> 4
+        let l = lit_len
+        if lit_len == 15u32 {
+            while ip < n {
+                let b = src[ip].to_u32()
+                ip += 1u64
+                l += b
+                if b != 255u32 { break }
+            }
+        }
+        let i = 0u32
+        while i < l {
+            if ip >= n { return false }
+            dst.push(src[ip])
+            ip += 1u64
+            i += 1u32
+        }
+        if ip >= n { break }
+        if ip + 1u64 >= n { return false }
+        let off = src[ip].to_u32() | (src[ip + 1u64].to_u32() << 8)
+        ip += 2u64
+        if off == 0u32 { return false }
+        let m = (token & 15u32) + 4u32
+        if (token & 15u32) == 15u32 {
+            while ip < n {
+                let b = src[ip].to_u32()
+                ip += 1u64
+                m += b
+                if b != 255u32 { break }
+            }
+        }
+        let start = dst.len()
+        if start < off.to_u64() { return false }
+        let k = 0u32
+        while k < m {
+            let idx = dst.len() - off.to_u64()
+            let byte = dst[idx]
+            dst.push(byte)
+            k += 1u32
+        }
+    }
+    true
+}

@@ -1,0 +1,54 @@
+namespace unitybundle
+
+fn push_u32_be(mut v: Vec<u8>, x: u32) {
+    v.push(((x >> 24) & 0xFF).to_u8())
+    v.push(((x >> 16) & 0xFF).to_u8())
+    v.push(((x >> 8) & 0xFF).to_u8())
+    v.push((x & 0xFF).to_u8())
+}
+
+test "lz4 literal block decompresses" {
+    let src: Vec<u8> = Vec.new()
+    src.push(0x40)
+    src.push(65u8)
+    src.push(66u8)
+    src.push(67u8)
+    src.push(68u8)
+    let out: Vec<u8> = Vec.new()
+    assert unitybundle.lz4_block_decompress(src.view_of(), mut out)
+    assert out.len() == 4u64
+    assert out[0] == 65u8 && out[3] == 68u8
+}
+
+test "lz4 overlapping match decompresses" {
+    let src: Vec<u8> = Vec.new()
+    src.push(0x10)
+    src.push(65u8)
+    src.push(1u8)
+    src.push(0u8)
+    let out: Vec<u8> = Vec.new()
+    assert unitybundle.lz4_block_decompress(src.view_of(), mut out)
+    assert out.len() == 5u64
+    assert out[4] == 65u8
+}
+
+test "unityfs header parses" {
+    let v: Vec<u8> = Vec.new()
+    v.push(85u8); v.push(110u8); v.push(105u8); v.push(116u8)
+    v.push(121u8); v.push(70u8); v.push(83u8); v.push(0u8)
+    push_u32_be(mut v, 8u32)
+    for ch in [53u8, 46u8, 120u8, 46u8, 120u8, 0u8] { v.push(ch) }
+    for ch in [48u8, 46u8, 48u8, 46u8, 48u8, 0u8] { v.push(ch) }
+    push_u32_be(mut v, 0u32); push_u32_be(mut v, 100u32)
+    push_u32_be(mut v, 0u32); push_u32_be(mut v, 0u32); push_u32_be(mut v, 0u32)
+    for _ in 0..4 { v.push(0u8) }
+    let parsed = unitybundle.parse(v.view_of())
+    match parsed {
+        .Some(u) => {
+            assert u.version == 8u32
+            assert u.unity_version == "5.x.x"
+            assert u.unity_revision == "0.0.0"
+        },
+        .None => assert false,
+    }
+}
