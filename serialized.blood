@@ -162,3 +162,101 @@ pub fn parse_objects(bytes: [u8]) -> Option<Vec<ObjectInfo>> {
     }
     Option.Some(objs)
 }
+
+pub struct TypeNode {
+    pub version: u16,
+    pub level: u8,
+    pub flags: u8,
+    pub type: str,
+    pub name: str,
+    pub byte_size: i32,
+    pub meta_flag: i32,
+}
+
+pub struct TypeEntry {
+    pub class_id: i32,
+    pub nodes: Vec<TypeNode>,
+}
+
+fn read_string_at(buf: [u8], off: u32) -> str {
+    let o = off.to_u64()
+    if o >= buf.len { return "" }
+    let end = buf.len
+    let e = o
+    while e < end && buf[e] != 0u8 { e += 1u64 }
+    std.text.from_utf8_slice(buf[o..e]) ?? ""
+}
+
+fn parse_nodes(bytes: [u8], pos_in: u64, big: bool) -> Option<(Vec<TypeNode>, u64)> {
+    if pos_in + 8u64 > bytes.len { return .None }
+    let node_count = unitybundle.rd_u32_le(bytes, pos_in, !big).to_u64()
+    let str_size = unitybundle.rd_u32_le(bytes, pos_in + 4u64, !big).to_u64()
+    let nodes_start = pos_in + 8u64
+    let nodes_end = nodes_start + node_count * 32u64
+    let str_start = nodes_end
+    let str_end = str_start + str_size
+    if str_end > bytes.len { return .None }
+    let buf = bytes[str_start..str_end]
+    let out: Vec<TypeNode> = Vec.new()
+    let i = 0u64
+    while i < node_count {
+        let base = nodes_start + i * 32u64
+        let version = (bytes[base].to_u32() | (bytes[base + 1u64].to_u32() << 8u32)).to_u16()
+        let level = bytes[base + 2u64]
+        let flags = bytes[base + 3u64]
+        let toff = unitybundle.rd_u32_le(bytes, base + 4u64, !big)
+        let noff = unitybundle.rd_u32_le(bytes, base + 8u64, !big)
+        let byte_size = unitybundle.rd_i32_le(bytes, base + 12u64, !big)
+        let meta = unitybundle.rd_i32_le(bytes, base + 24u64, !big)
+        out.push(TypeNode {
+            version,
+            level,
+            flags,
+            type: unitybundle.read_string_at(buf, toff),
+            name: unitybundle.read_string_at(buf, noff),
+            byte_size,
+            meta_flag: meta,
+        })
+        i += 1u64
+    }
+    Option.Some((out, str_end))
+}
+
+pub fn parse_types(bytes: [u8]) -> Option<Vec<TypeEntry>> {
+    let h = match unitybundle.parse_header(bytes) {
+        .Some(x) => x,
+        .None => return .None,
+    }
+    let big = h.big_endian
+    let pos = h.after_type_count
+    let out: Vec<TypeEntry> = Vec.new()
+    let i = 0u32
+    while i < h.type_count {
+        let class_id = unitybundle.rd_i32_le(bytes, pos, !big)
+        let p = pos + 4u64
+        if h.version >= 16u32 { p += 1u64 }
+        if h.version >= 17u32 { p += 2u64 }
+        if h.version >= 13u32 {
+            if class_id == 114 { p += 16u64 }
+            p += 16u64
+        }
+        let nodes: Vec<TypeNode> = Vec.new()
+        if h.enable_type_tree {
+            let parsed = match unitybundle.parse_nodes(bytes, p, big) {
+                .Some(x) => x,
+                .None => return .None,
+            }
+            for n in parsed.0 { nodes.push(n.clone()) }
+            p = parsed.1
+        }
+        if h.version >= 21u32 {
+            if p + 4u64 > bytes.len { return .None }
+            let deps = unitybundle.rd_u32_le(bytes, p, !big).to_u64()
+            p += 4u64 + deps * 4u64
+        }
+        out.push(TypeEntry { class_id, nodes })
+        pos = p
+        i += 1u32
+    }
+    Option.Some(out)
+}

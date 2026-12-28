@@ -21,6 +21,14 @@ test "reads a real UnityFS bundle payload when the game files are present" {
                         .Some(objs) => assert objs.len() == 2u64,
                         .None => assert false,
                     }
+                    match unitybundle.parse_types(p.view_of()) {
+                        .Some(types) => {
+                            assert types.len() == 2u64
+                            assert types[0].nodes.len() > 0u64
+                            assert types[0].nodes[0].type == "MonoBehaviour" || types[0].class_id > 0
+                        },
+                        .None => assert false,
+                    }
                 },
                 .None => assert false,
             }
