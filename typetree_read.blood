@@ -1,0 +1,162 @@
+namespace unitybundle
+
+// Generic TypeTree value reader (UnityPy's read_typetree, compacted).
+
+pub struct TreeField {
+    pub path: str,
+    pub value: str,
+}
+
+@derive(Copy) pub struct TreeReader {
+    pub pos: u64,
+    pub big: bool,
+}
+
+pub fn subtree_end(nodes: [TypeNode], i: u64) -> u64 {
+    let lvl = nodes[i].level.to_u32()
+    let j = i + 1u64
+    while j < nodes.len() && nodes[j].level.to_u32() > lvl { j += 1u64 }
+    j
+}
+
+pub fn is_scalar(t: str) -> bool {
+    t == "bool" || t == "char" || t == "SInt8" || t == "UInt8" || t == "short" || t == "SInt16" || t == "UInt16" ||
+        t == "int" || t == "SInt32" || t == "unsigned int" || t == "UInt32" || t == "long long" || t == "SInt64" ||
+        t == "unsigned long long" || t == "UInt64" || t == "float" || t == "double"
+}
+
+pub fn align4(mut r: TreeReader) {
+    if (r.pos % 4u64) != 0u64 { r.pos += 4u64 - (r.pos % 4u64) }
+}
+
+fn read_u(bytes: [u8], pos: u64, n: u64, big: bool) -> u64 {
+    if big { std.bytes.load_u64_be(bytes, pos) >> (64u64 - n * 8u64) }
+    else { std.bytes.load_u64_le(bytes, pos) & ((1u64 << (n * 8u64)) - 1u64) }
+}
+
+pub fn read_scalar_text(bytes: [u8], kind: str, mut r: TreeReader) -> str {
+    let at = r.pos
+    if kind == "bool" {
+        r.pos += 1u64
+        return if bytes[at] != 0u8 { "true" } else { "false" }
+    }
+    if kind == "char" || kind == "SInt8" || kind == "UInt8" {
+        r.pos += 1u64
+        return std.text.show(bytes[at])
+    }
+    if kind == "short" || kind == "SInt16" {
+        let v = unitybundle.read_u(bytes, at, 2u64, r.big)
+        r.pos += 2u64
+        return std.text.show(v.to_i16())
+    }
+    if kind == "UInt16" {
+        let v = unitybundle.read_u(bytes, at, 2u64, r.big)
+        r.pos += 2u64
+        return std.text.show(v)
+    }
+    if kind == "int" || kind == "SInt32" {
+        let v = unitybundle.read_u(bytes, at, 4u64, r.big)
+        r.pos += 4u64
+        return std.text.show(v.to_i32())
+    }
+    if kind == "unsigned int" || kind == "UInt32" {
+        let v = unitybundle.read_u(bytes, at, 4u64, r.big)
+        r.pos += 4u64
+        return std.text.show(v)
+    }
+    if kind == "long long" || kind == "SInt64" {
+        let v = unitybundle.read_u(bytes, at, 8u64, r.big)
+        r.pos += 8u64
+        return std.text.show(v.to_i64())
+    }
+    if kind == "unsigned long long" || kind == "UInt64" {
+        let v = unitybundle.read_u(bytes, at, 8u64, r.big)
+        r.pos += 8u64
+        return std.text.show(v)
+    }
+    if kind == "float" {
+        let bits = unitybundle.read_u(bytes, at, 4u64, r.big).to_u32()
+        r.pos += 4u64
+        return std.text.show(std.f32.from_bits(bits))
+    }
+    if kind == "double" {
+        let bits = unitybundle.read_u(bytes, at, 8u64, r.big)
+        r.pos += 8u64
+        return std.text.show(std.f64.from_bits(bits))
+    }
+    ""
+}
+
+fn join_path(prefix: str, name: str) -> str {
+    if prefix.len() == 0u64 { return name.clone() }
+    let out = prefix.clone()
+    out.push(".")
+    out.push(name.clone())
+    out
+}
+
+pub fn read_value(
+    bytes: [u8],
+    nodes: [TypeNode],
+    i: u64,
+    prefix: str,
+    mut r: TreeReader,
+    mut out: Vec<TreeField>,
+) -> bool {
+    let n = nodes[i]
+    let aligned = (n.meta_flag & 0x4000) != 0
+    let p = unitybundle.join_path(prefix, n.name)
+    if unitybundle.is_scalar(n.type) {
+        let v = unitybundle.read_scalar_text(bytes, n.type, mut r)
+        out.push(TreeField { path: p, value: v })
+        if aligned { unitybundle.align4(mut r) }
+        return true
+    }
+    if n.type == "string" {
+        let len = unitybundle.read_u(bytes, r.pos, 4u64, r.big)
+        r.pos += 4u64
+        if len > 0u64 && r.pos + len <= bytes.len {
+            let s = std.text.from_utf8_slice(bytes[r.pos..r.pos + len]) ?? ""
+            out.push(TreeField { path: p, value: s })
+        }
+        r.pos += len
+        unitybundle.align4(mut r)
+        return true
+    }
+    if n.type == "TypelessData" {
+        let len = unitybundle.read_u(bytes, r.pos, 4u64, r.big)
+        r.pos += 4u64 + len
+        unitybundle.align4(mut r)
+        return true
+    }
+    let end = unitybundle.subtree_end(nodes, i)
+    if i + 3u64 < end && nodes[i + 1u64].type == "Array" {
+        let count = unitybundle.read_u(bytes, r.pos, 4u64, r.big)
+        r.pos += 4u64
+        let elem = i + 3u64
+        let k = 0u64
+        while k < count && r.pos < bytes.len {
+            if !unitybundle.read_value(bytes, nodes, elem, p.clone(), mut r, mut out) { return false }
+            k += 1u64
+        }
+        if aligned { unitybundle.align4(mut r) }
+        return true
+    }
+    let j = i + 1u64
+    while j < end {
+        let cend = unitybundle.subtree_end(nodes, j)
+        if !unitybundle.read_value(bytes, nodes, j, p.clone(), mut r, mut out) { return false }
+        j = cend
+    }
+    if aligned { unitybundle.align4(mut r) }
+    true
+}
+
+pub fn read_object(bytes: [u8], nodes: [TypeNode], start: u64) -> Option<Vec<TreeField>> {
+    if nodes.len() == 0u64 { return .None }
+    let out: Vec<TreeField> = Vec.new()
+    let r = TreeReader { pos: start, big: false }
+    let ok = unitybundle.read_value(bytes, nodes, 0u64, "", mut r, mut out)
+    if !ok { return .None }
+    Option.Some(out)
+}
