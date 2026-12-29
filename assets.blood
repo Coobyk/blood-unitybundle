@@ -26,3 +26,20 @@ pub fn text_asset(bytes: [u8], nodes: [TypeNode], start: u64) -> Option<(str, st
     let script = unitybundle.field_suffix(fields.view_of(), "m_Script") ?? ""
     .Some((name, script))
 }
+
+// TextAsset without a TypeTree (enable_type_tree=false): two length-prefixed strings.
+pub fn text_asset_raw(bytes: [u8], start: u64, big: bool) -> Option<(str, str)> {
+    let s1 = unitybundle.read_len_str(bytes, start, big)
+    let pair1 = match s1 { .Some(x) => x, .None => return .None }
+    let s2 = unitybundle.read_len_str(bytes, pair1.1, big)
+    let pair2 = match s2 { .Some(x) => x, .None => return .None }
+    .Some((pair1.0, pair2.0))
+}
+
+fn read_len_str(bytes: [u8], at: u64, big: bool) -> Option<(str, u64)> {
+    if at + 4u64 > bytes.len { return .None }
+    let n = if big { std.bytes.load_u32_be(bytes, at) } else { std.bytes.load_u32_le(bytes, at) }.to_u64()
+    if n > 100_000_000u64 || at + 4u64 + n > bytes.len { return .None }
+    let s = std.text.from_utf8_slice(bytes[at + 4u64..at + 4u64 + n]) ?? ""
+    .Some((s, at + 4u64 + n))
+}

@@ -1,0 +1,31 @@
+namespace unitybundle
+
+test "resources.assets parses without a type tree and reads a TextAsset" {
+    let path = "game/data/noarch/game/Hollow Knight Silksong_Data/resources.assets"
+    provide { std.sys.Host } {
+        if (std.sys.Fs.exists(path) ?? false) {
+            let bytes = std.sys.Fs.read(path)?
+            match unitybundle.parse_types(bytes.view_of()) {
+                .Some(types) => assert types.len() == 31u64,
+                .None => assert false,
+            }
+            match unitybundle.parse_objects(bytes.view_of()) {
+                .Some(objs) => {
+                    let ta = 0u64
+                    let i = 0u64
+                    while i < objs.len() {
+                        if objs[i].class_id == 49 { ta = i; break }
+                        i += 1u64
+                    }
+                    if objs.len() > 0u64 && objs[ta].class_id == 49 {
+                        match unitybundle.text_asset_raw(bytes.view_of(), objs[ta].byte_start, false) {
+                            .Some(pair) => assert pair.1.len() > 99999u64,
+                            .None => assert false,
+                        }
+                    }
+                },
+                .None => assert false,
+            }
+        }
+    }
+}
