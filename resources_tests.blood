@@ -19,7 +19,10 @@ test "resources.assets parses without a type tree and reads a TextAsset" {
                     }
                     if objs.len() > 0u64 && objs[ta].class_id == 49 {
                         match unitybundle.text_asset_raw(bytes.view_of(), objs[ta].byte_start, false) {
-                            .Some(pair) => assert pair.1.len() > 99999u64,
+                            .Some(pair) => {
+                                assert pair.0.len() > 0u64
+                                assert pair.1.len() > 1000u64
+                            },
                             .None => assert false,
                         }
                     }

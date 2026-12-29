@@ -32,11 +32,25 @@ pub fn align4(mut r: TreeReader) {
 fn read_u(bytes: [u8], pos: u64, n: u64, big: bool) -> u64 {
     if n == 8u64 {
         if big { std.bytes.load_u64_be(bytes, pos) } else { std.bytes.load_u64_le(bytes, pos) }
+    } else if n == 4u64 {
+        if big { std.bytes.load_u32_be(bytes, pos).to_u64() } else { std.bytes.load_u32_le(bytes, pos).to_u64() }
+    } else if n == 2u64 {
+        if big { std.bytes.load_u16_be(bytes, pos).to_u64() } else { std.bytes.load_u16_le(bytes, pos).to_u64() }
+    } else if n == 1u64 {
+        bytes[pos].to_u64()
     } else if big {
         std.bytes.load_u64_be(bytes, pos) >> (64u64 - n * 8u64)
     } else {
         std.bytes.load_u64_le(bytes, pos) & ((1u64 << (n * 8u64)) - 1u64)
     }
+}
+
+pub fn scalar_size(kind: str) -> u64 {
+    if kind == "bool" || kind == "char" || kind == "SInt8" || kind == "UInt8" { return 1u64 }
+    if kind == "short" || kind == "SInt16" || kind == "UInt16" { return 2u64 }
+    if kind == "int" || kind == "SInt32" || kind == "unsigned int" || kind == "UInt32" || kind == "float" { return 4u64 }
+    if kind == "long long" || kind == "SInt64" || kind == "unsigned long long" || kind == "UInt64" || kind == "double" { return 8u64 }
+    1u64
 }
 
 pub fn read_scalar_text(bytes: [u8], kind: str, mut r: TreeReader) -> str {
@@ -112,12 +126,14 @@ pub fn read_value(
     let aligned = (n.meta_flag & 0x4000) != 0
     let p = unitybundle.join_path(prefix, n.name)
     if unitybundle.is_scalar(n.type) {
+        if r.pos + unitybundle.scalar_size(n.type) > bytes.len { return false }
         let v = unitybundle.read_scalar_text(bytes, n.type, mut r)
         out.push(TreeField { path: p, value: v })
         if aligned { unitybundle.align4(mut r) }
         return true
     }
     if n.type == "string" {
+        if r.pos + 4u64 > bytes.len { return false }
         let len = unitybundle.read_u(bytes, r.pos, 4u64, r.big)
         r.pos += 4u64
         if len > 0u64 && r.pos + len <= bytes.len {
@@ -129,6 +145,7 @@ pub fn read_value(
         return true
     }
     if n.type == "TypelessData" {
+        if r.pos + 4u64 > bytes.len { return false }
         let len = unitybundle.read_u(bytes, r.pos, 4u64, r.big)
         r.pos += 4u64 + len
         unitybundle.align4(mut r)
@@ -136,6 +153,7 @@ pub fn read_value(
     }
     let end = unitybundle.subtree_end(nodes, i)
     if i + 3u64 < end && nodes[i + 1u64].type == "Array" {
+        if r.pos + 4u64 > bytes.len { return false }
         let count = unitybundle.read_u(bytes, r.pos, 4u64, r.big)
         r.pos += 4u64
         let elem = i + 3u64

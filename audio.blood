@@ -1,0 +1,54 @@
+namespace unitybundle
+
+pub struct AudioInfo {
+    pub name: str,
+    pub channels: i64,
+    pub frequency: i64,
+    pub length: f64,
+}
+
+pub fn audioclip_info(fields: [TreeField]) -> Option<AudioInfo> {
+    let name = unitybundle.field_suffix(fields, "m_Name") ?? ""
+    let ch = unitybundle.field_suffix(fields, "m_Channels") ?? "0"
+    let fr = unitybundle.field_suffix(fields, "m_Frequency") ?? "0"
+    let len = unitybundle.field_suffix(fields, "m_Length") ?? "0"
+    Option.Some(AudioInfo {
+        name,
+        channels: std.num.parse_i64(ch) ?? 0,
+        frequency: std.num.parse_i64(fr) ?? 0,
+        length: std.num.parse_f64(len) ?? 0.0,
+    })
+}
+
+// PCM16 stereo/mono samples are stored as-is in the audio data / .resS.
+// Returns the raw bytes plus a WAV header so the result is a playable .wav.
+pub fn pcm_to_wav(pcm: [u8], channels: i64, frequency: i64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(44u64 + pcm.len())
+    let data_len = pcm.len().to_u32()
+    let byte_rate = frequency.to_u32() * channels.to_u32() * 2u32
+    // RIFF
+    out.push(82u8); out.push(73u8); out.push(70u8); out.push(70u8)
+    unitybundle.push_u32_le(mut out, 36u32 + data_len)
+    out.push(87u8); out.push(65u8); out.push(86u8); out.push(69u8)
+    out.push(102u8); out.push(109u8); out.push(116u8); out.push(32u8)
+    unitybundle.push_u32_le(mut out, 16u32)
+    unitybundle.push_u16_le(mut out, 1u16)
+    unitybundle.push_u16_le(mut out, channels.to_u16())
+    unitybundle.push_u32_le(mut out, frequency.to_u32())
+    unitybundle.push_u32_le(mut out, byte_rate)
+    unitybundle.push_u16_le(mut out, (channels * 2).to_u16())
+    unitybundle.push_u16_le(mut out, 16u16)
+    out.push(100u8); out.push(97u8); out.push(116u8); out.push(97u8)
+    unitybundle.push_u32_le(mut out, data_len)
+    for i in 0..pcm.len() { out.push(pcm[i]) }
+    out
+}
+
+fn push_u32_le(mut v: Vec<u8>, x: u32) {
+    v.push((x & 0xFF).to_u8()); v.push(((x >> 8) & 0xFF).to_u8())
+    v.push(((x >> 16) & 0xFF).to_u8()); v.push(((x >> 24) & 0xFF).to_u8())
+}
+
+fn push_u16_le(mut v: Vec<u8>, x: u16) {
+    v.push((x & 0xFF).to_u8()); v.push(((x >> 8) & 0xFF).to_u8())
+}

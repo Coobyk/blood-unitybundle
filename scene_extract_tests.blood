@@ -1,0 +1,62 @@
+namespace unitybundle
+
+test "mat2d composes rotation and scale" {
+    let parent = Mat2D { x: 10.0, y: 0.0, rot: 1.5707963267948966, sx: 1.0, sy: 1.0 }
+    let child = Mat2D { x: 1.0, y: 0.0, rot: 0.0, sx: 2.0, sy: 2.0 }
+    let m = unitybundle.mat_mul(parent, child)
+    let p = unitybundle.mat_apply(m, 1.0, 0.0)
+    // child origin -> (10, 1); point (1,0) scaled 2 -> (2,0) rotated 90° -> (0,2)
+    assert (p.0 - 10.0) < 0.0001 && (p.0 - 10.0) > -0.0001
+    assert (p.1 - 3.0) < 0.0001 && (p.1 - 3.0) > -0.0001
+}
+
+test "world matrix walks the transform parent chain" {
+    let ts: Vec<TransformInfo> = Vec.new()
+    ts.push(TransformInfo { path_id: 100i64, go_path_id: 1i64, father_path_id: 0i64, x: 5.0, y: 1.0, rot: 0.0, sx: 1.0, sy: 1.0 })
+    ts.push(TransformInfo { path_id: 200i64, go_path_id: 2i64, father_path_id: 100i64, x: 1.0, y: 2.0, rot: 0.0, sx: 2.0, sy: 2.0 })
+    let m = unitybundle.world_matrix(ts.view_of(), 1u64, 0u64)
+    assert m.x == 6.0
+    assert m.y == 3.0
+    assert m.sx == 2.0
+}
+
+test "spawn name matching mirrors the python regex" {
+    assert unitybundle.spawn_name_match("Start")
+    assert unitybundle.spawn_name_match("RESPAWN")
+    assert unitybundle.spawn_name_match("_start")
+    assert unitybundle.spawn_name_match("Hero Spawn Point")
+    assert !unitybundle.spawn_name_match("startpoint")
+    assert !unitybundle.spawn_name_match("Hero Slash")
+    assert !unitybundle.spawn_name_match("left1")
+}
+
+test "round3 matches python rounding" {
+    assert unitybundle.round3(1.23456) == 1.235
+    assert unitybundle.round3(-1.23456) == -1.235
+    assert unitybundle.round3(2.0) == 2.0
+}
+
+test "extracts a real scene bundle like unitypy" {
+    let stream = "game/data/noarch/game/Hollow Knight Silksong_Data/StreamingAssets/aa/StandaloneLinux64"
+    let mono_path = "${stream}/94696d22b6ed0a74097d1bd58feb4dce_monoscripts.bundle"
+    let scene_path = "${stream}/scenes_scenes_scenes/abyss_01.bundle"
+    provide { std.sys.Host } {
+        if (std.sys.Fs.exists(mono_path) ?? false) && (std.sys.Fs.exists(scene_path) ?? false) {
+            let mono = std.sys.Fs.read(mono_path)?
+            let scripts = unitybundle.script_names_from_bundle(mono.view_of()) ?? Map.new<i64, str>()
+            assert scripts.len() == 1253u64
+            let bundle = std.sys.Fs.read(scene_path)?
+            match unitybundle.extract_scene("abyss_01", scripts, bundle.view_of()) {
+                .Some(d) => {
+                    assert d.objects == 2005u64
+                    assert d.colliders.len() == 134u64
+                    assert d.spawns.len() == 33u64
+                    assert d.enemies.len() == 1u64
+                    assert d.scripts.len() == 71u64
+                    assert d.name == "abyss_01"
+                },
+                .None => assert false,
+            }
+        }
+    }
+}

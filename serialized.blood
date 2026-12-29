@@ -150,6 +150,7 @@ pub fn parse_objects(bytes: [u8]) -> Option<Vec<ObjectInfo>> {
     let objs: Vec<ObjectInfo> = Vec.new()
     let k = 0u32
     while k < object_count {
+        if h.version >= 14u32 && (pos % 4u64) != 0u64 { pos += 4u64 - (pos % 4u64) }
         if pos + 24u64 > bytes.len { return .None }
         let path_id = unitybundle.rd_u64_at(bytes, pos, !big).to_i64()
         pos += 8u64
@@ -164,6 +165,69 @@ pub fn parse_objects(bytes: [u8]) -> Option<Vec<ObjectInfo>> {
         k += 1u32
     }
     Option.Some(objs)
+}
+
+pub struct ExternalRef {
+    pub path: str,
+}
+
+fn skip_cstr(bytes: [u8], from: u64) -> u64 {
+    let i = from
+    while i < bytes.len && bytes[i] != 0u8 { i += 1u64 }
+    if i < bytes.len { i + 1u64 } else { i }
+}
+
+// Reads the externals table (external file references) that follows the
+// object table in a serialized file.
+pub fn parse_externals(bytes: [u8]) -> Option<Vec<ExternalRef>> {
+    let h = match unitybundle.parse_header(bytes) {
+        .Some(x) => x,
+        .None => return .None,
+    }
+    let big = h.big_endian
+    let pos = h.after_type_count
+    let i = 0u32
+    while i < h.type_count {
+        pos = match unitybundle.skip_type(bytes, pos, h.version, h.enable_type_tree, big) {
+            .Some(p) => p,
+            .None => return .None,
+        }
+        i += 1u32
+    }
+    if pos + 4u64 > bytes.len { return .None }
+    let object_count = unitybundle.rd_u32_le(bytes, pos, !big).to_u64()
+    pos += 4u64
+    let obj_entry = if h.version >= 22u32 { 24u64 } else if h.version >= 14u32 { 20u64 } else { 16u64 }
+    let k = 0u64
+    while k < object_count {
+        if h.version >= 14u32 && (pos % 4u64) != 0u64 { pos += 4u64 - (pos % 4u64) }
+        pos += obj_entry
+        k += 1u64
+    }
+    if h.version >= 11u32 {
+        if pos + 4u64 > bytes.len { return .None }
+        let script_count = unitybundle.rd_u32_le(bytes, pos, !big).to_u64()
+        pos += 4u64
+        pos += script_count * if h.version >= 14u32 { 12u64 } else { 16u64 }
+    }
+    if pos + 4u64 > bytes.len { return .None }
+    let ext_count = unitybundle.rd_u32_le(bytes, pos, !big).to_u64()
+    pos += 4u64
+    let out: Vec<ExternalRef> = Vec.new()
+    let j = 0u64
+    while j < ext_count {
+        if pos >= bytes.len { return .None }
+        if h.version >= 6u32 { pos = unitybundle.skip_cstr(bytes, pos) }
+        if h.version >= 5u32 { pos += 20u64 }
+        if pos >= bytes.len { return .None }
+        let start = pos
+        let end = unitybundle.skip_cstr(bytes, pos)
+        let p = std.text.from_utf8_slice(bytes[start..if end > start { end - 1u64 } else { start }]) ?? ""
+        out.push(ExternalRef { path: p })
+        pos = end
+        j += 1u64
+    }
+    Option.Some(out)
 }
 
 pub struct TypeNode {
@@ -213,7 +277,7 @@ fn parse_nodes(bytes: [u8], pos_in: u64, big: bool) -> Option<(Vec<TypeNode>, u6
         let toff = unitybundle.rd_u32_le(bytes, base + 4u64, !big)
         let noff = unitybundle.rd_u32_le(bytes, base + 8u64, !big)
         let byte_size = unitybundle.rd_i32_le(bytes, base + 12u64, !big)
-        let meta = unitybundle.rd_i32_le(bytes, base + 24u64, !big)
+        let meta = unitybundle.rd_i32_le(bytes, base + 20u64, !big)
         out.push(TypeNode {
             version,
             level,

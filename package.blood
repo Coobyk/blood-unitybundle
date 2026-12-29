@@ -1,5 +1,5 @@
 Package {
     name: "unitybundle"
-    caps: []
+    caps: [.Fs, .Env, .Stdio]
     test_caps: [.Fs]
 }

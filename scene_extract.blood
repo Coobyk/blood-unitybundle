@@ -1,0 +1,572 @@
+namespace unitybundle
+
+// Scene extraction over the TypeTree reader: GameObject names, full Transform
+// world matrices (position + Z rotation + scale), colliders, spawns and
+// MonoBehaviour script names (the blood replacement for tools/extract-scenes.py).
+
+pub struct SceneObject {
+    pub class_id: i32,
+    pub path_id: i64,
+    pub name: str,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+pub fn parse_f32_text(s: str) -> f32 {
+    (std.num.parse_f64(s) ?? 0.0).to_f32()
+}
+
+pub fn parse_f64_text(s: str) -> f64 {
+    std.num.parse_f64(s) ?? 0.0
+}
+
+pub fn parse_i64_text(s: str) -> i64 {
+    std.num.parse_i64(s) ?? 0i64
+}
+
+// Reads one object's TypeTree fields into a SceneObject summary.
+pub fn extract_object(bytes: [u8], nodes: [TypeNode], obj: ObjectInfo) -> Option<SceneObject> {
+    let fields = match unitybundle.read_object(bytes, nodes, obj.byte_start) {
+        .Some(f) => f,
+        .None => return .None,
+    }
+    let name = unitybundle.field_suffix(fields.view_of(), "m_Name") ?? ""
+    let px = unitybundle.parse_f32_text(unitybundle.field_suffix(fields.view_of(), "m_LocalPosition.x") ?? "0")
+    let py = unitybundle.parse_f32_text(unitybundle.field_suffix(fields.view_of(), "m_LocalPosition.y") ?? "0")
+    let sw = unitybundle.parse_f32_text(unitybundle.field_suffix(fields.view_of(), "m_Size.x") ?? "0")
+    let sh = unitybundle.parse_f32_text(unitybundle.field_suffix(fields.view_of(), "m_Size.y") ?? "0")
+    Option.Some(SceneObject { class_id: obj.class_id, path_id: obj.path_id, name, x: px, y: py, w: sw, h: sh })
+}
+
+// Extracts summary records for every object that has a TypeTree.
+pub fn extract_objects(bytes: [u8]) -> Option<Vec<SceneObject>> {
+    let types = match unitybundle.parse_types(bytes) { .Some(t) => t, .None => return .None }
+    let objs = match unitybundle.parse_objects(bytes) { .Some(o) => o, .None => return .None }
+    let out: Vec<SceneObject> = Vec.new()
+    for o in objs {
+        let tid = o.type_id
+        if tid < 0 || tid.to_u64() >= types.len() { continue }
+        let nodes = types[tid.to_u64()].nodes
+        if nodes.len() == 0u64 { continue }
+        if unitybundle.extract_object(bytes, nodes.view_of(), o) is .Some(so) {
+            out.push(so)
+        }
+    }
+    Option.Some(out)
+}
+
+// 2D affine transform: translation + Z rotation + local scale.
+@derive(Copy) pub struct Mat2D {
+    pub x: f64,
+    pub y: f64,
+    pub rot: f64,
+    pub sx: f64,
+    pub sy: f64,
+}
+
+pub fn mat_identity() -> Mat2D {
+    Mat2D { x: 0.0, y: 0.0, rot: 0.0, sx: 1.0, sy: 1.0 }
+}
+
+pub fn mat_mul(parent: Mat2D, child: Mat2D) -> Mat2D {
+    let c = std.f64.cos(parent.rot)
+    let s = std.f64.sin(parent.rot)
+    Mat2D {
+        x: parent.x + (c * child.x - s * child.y) * parent.sx,
+        y: parent.y + (s * child.x + c * child.y) * parent.sy,
+        rot: parent.rot + child.rot,
+        sx: parent.sx * child.sx,
+        sy: parent.sy * child.sy,
+    }
+}
+
+pub fn mat_apply(m: Mat2D, px: f64, py: f64) -> (f64, f64) {
+    let c = std.f64.cos(m.rot)
+    let s = std.f64.sin(m.rot)
+    (m.x + (c * px - s * py) * m.sx, m.y + (s * px + c * py) * m.sy)
+}
+
+// 2D scenes only rotate around Z.
+pub fn quat_to_angle(z: f64, w: f64) -> f64 {
+    2.0 * std.f64.atan2(z, w)
+}
+
+pub struct TransformInfo {
+    pub path_id: i64,
+    pub go_path_id: i64,
+    pub father_path_id: i64,
+    pub x: f64,
+    pub y: f64,
+    pub rot: f64,
+    pub sx: f64,
+    pub sy: f64,
+}
+
+pub fn transform_info(fields: [TreeField]) -> Option<TransformInfo> {
+    let go = unitybundle.parse_i64_text(unitybundle.field_suffix(fields, "m_GameObject.m_PathID") ?? "0")
+    let father = unitybundle.parse_i64_text(unitybundle.field_suffix(fields, "m_Father.m_PathID") ?? "0")
+    let x = unitybundle.parse_f64_text(unitybundle.field_suffix(fields, "m_LocalPosition.x") ?? "0")
+    let y = unitybundle.parse_f64_text(unitybundle.field_suffix(fields, "m_LocalPosition.y") ?? "0")
+    let qz = unitybundle.parse_f64_text(unitybundle.field_suffix(fields, "m_LocalRotation.z") ?? "0")
+    let qw = unitybundle.parse_f64_text(unitybundle.field_suffix(fields, "m_LocalRotation.w") ?? "1")
+    let sx = unitybundle.parse_f64_text(unitybundle.field_suffix(fields, "m_LocalScale.x") ?? "1")
+    let sy = unitybundle.parse_f64_text(unitybundle.field_suffix(fields, "m_LocalScale.y") ?? "1")
+    Option.Some(TransformInfo {
+        path_id: 0i64,
+        go_path_id: go,
+        father_path_id: father,
+        x,
+        y,
+        rot: unitybundle.quat_to_angle(qz, qw),
+        sx,
+        sy,
+    })
+}
+
+pub fn transform_from_object(fields: [TreeField], path_id: i64) -> Option<TransformInfo> {
+    let t = match unitybundle.transform_info(fields) { .Some(x) => x, .None => return .None }
+    Option.Some(TransformInfo {
+        path_id,
+        go_path_id: t.go_path_id,
+        father_path_id: t.father_path_id,
+        x: t.x,
+        y: t.y,
+        rot: t.rot,
+        sx: t.sx,
+        sy: t.sy,
+    })
+}
+
+// Walks the Transform parent chain (m_Father is the parent Transform's path id).
+pub fn world_matrix(transforms: [TransformInfo], index: u64, depth: u64) -> Mat2D {
+    let t = transforms[index]
+    let local = Mat2D { x: t.x, y: t.y, rot: t.rot, sx: t.sx, sy: t.sy }
+    if t.father_path_id == 0i64 || depth > 64u64 { return local }
+    for i in 0..transforms.len() {
+        if transforms[i].path_id == t.father_path_id {
+            return unitybundle.mat_mul(unitybundle.world_matrix(transforms, i, depth + 1u64), local)
+        }
+    }
+    local
+}
+
+pub fn world_transform(transforms: [TransformInfo], index: u64, depth: u64) -> (f32, f32) {
+    let m = unitybundle.world_matrix(transforms, index, depth)
+    (m.x.to_f32(), m.y.to_f32())
+}
+
+pub fn find_transform(transforms: [TransformInfo], go_path_id: i64) -> Option<u64> {
+    for i in 0..transforms.len() {
+        if transforms[i].go_path_id == go_path_id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn go_matrix(transforms: [TransformInfo], go_path_id: i64) -> Mat2D {
+    if unitybundle.find_transform(transforms, go_path_id) is .Some(i) {
+        return unitybundle.world_matrix(transforms, i, 0u64)
+    }
+    unitybundle.mat_identity()
+}
+
+// --- MonoScript names -------------------------------------------------------
+
+// Builds pathID -> class name from a monoscripts serialized file.
+pub fn script_names(bytes: [u8]) -> Option<Map<i64, str>> {
+    let types = match unitybundle.parse_types(bytes) { .Some(t) => t, .None => return .None }
+    let objs = match unitybundle.parse_objects(bytes) { .Some(o) => o, .None => return .None }
+    let out: Map<i64, str> = Map.new<i64, str>()
+    for o in objs {
+        if o.class_id != 115 { continue }
+        let tid = o.type_id
+        if tid < 0 || tid.to_u64() >= types.len() { continue }
+        let nodes = types[tid.to_u64()].nodes
+        if nodes.len() == 0u64 { continue }
+        let fields = match unitybundle.read_object(bytes, nodes.view_of(), o.byte_start) {
+            .Some(f) => f,
+            .None => continue,
+        }
+        let cls = unitybundle.field_suffix(fields.view_of(), "m_ClassName") ?? ""
+        if cls.len() > 0u64 { out.insert(o.path_id, cls.clone()) }
+    }
+    Option.Some(out)
+}
+
+// Builds pathID -> class name from a whole monoscripts bundle.
+pub fn script_names_from_bundle(bundle: [u8]) -> Option<Map<i64, str>> {
+    let entries = match unitybundle.read_entries(bundle) { .Some(e) => e, .None => return .None }
+    let payload = match unitybundle.read_payload(bundle) { .Some(p) => p, .None => return .None }
+    let out: Map<i64, str> = Map.new<i64, str>()
+    for e in entries {
+        if unitybundle.entry_bytes(payload.view_of(), e) is .Some(eb) {
+            if unitybundle.script_names(eb.view_of()) is .Some(m) {
+                m.for_each(|k, v| { out.insert(k, v.clone()) })
+            }
+        }
+    }
+    Option.Some(out)
+}
+
+// --- Scene scan -------------------------------------------------------------
+
+pub struct Point2 {
+    pub x: f64,
+    pub y: f64,
+}
+
+pub struct ColliderSpec {
+    pub go_path_id: i64,
+    pub kind: i32,
+    pub ox: f64,
+    pub oy: f64,
+    pub w: f64,
+    pub h: f64,
+    pub radius: f64,
+    pub points: Vec<Point2>,
+}
+
+pub struct RawSpawn {
+    pub script: str,
+    pub go_path_id: i64,
+    pub target_scene: str,
+    pub entry_point: str,
+}
+
+pub struct RawEnemy {
+    pub go_path_id: i64,
+}
+
+pub struct SceneScan {
+    pub objects: u64,
+    pub go_names: Map<i64, str>,
+    pub name_spawns: Vec<i64>,
+    pub transforms: Vec<TransformInfo>,
+    pub spawns: Vec<RawSpawn>,
+    pub enemies: Vec<RawEnemy>,
+    pub colliders: Vec<ColliderSpec>,
+    pub scripts: Map<str, u64>,
+}
+
+pub fn new_scan() -> SceneScan {
+    SceneScan {
+        objects: 0u64,
+        go_names: Map.new<i64, str>(),
+        name_spawns: Vec.new<i64>(),
+        transforms: Vec.new<TransformInfo>(),
+        spawns: Vec.new<RawSpawn>(),
+        enemies: Vec.new<RawEnemy>(),
+        colliders: Vec.new<ColliderSpec>(),
+        scripts: Map.new<str, u64>(),
+    }
+}
+
+fn is_word_byte(c: u8) -> bool {
+    (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8
+}
+
+fn lower_byte(c: u8) -> u8 {
+    if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+}
+
+pub fn contains_ci(hay: str, needle: str) -> bool {
+    if needle.len() == 0u64 || hay.len() < needle.len() { return false }
+    let i = 0u64
+    while i + needle.len() <= hay.len() {
+        let ok = true
+        let j = 0u64
+        while j < needle.len() {
+            if lower_byte(hay.byte(i + j)) != lower_byte(needle.byte(j)) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+// Python's SPAWN_NAME_RE: spawn|^start\b|_start\b (case-insensitive).
+pub fn spawn_name_match(name: str) -> bool {
+    if unitybundle.contains_ci(name, "spawn") { return true }
+    if name.len() >= 5u64 && unitybundle.contains_ci(name[0..5u64], "start") {
+        if name.len() == 5u64 || !unitybundle.is_word_byte(name.byte(5u64)) { return true }
+    }
+    let i = 0u64
+    while i + 6u64 <= name.len() {
+        if name.byte(i) == 95u8 && unitybundle.contains_ci(name[i + 1u64..i + 6u64], "start") {
+            if i + 6u64 == name.len() || !unitybundle.is_word_byte(name.byte(i + 6u64)) { return true }
+        }
+        i += 1u64
+    }
+    false
+}
+
+pub fn is_spawn_script(name: str) -> bool {
+    name == "DamageHero" || name == "CollectableItemPickup" || name == "HazardRespawnMarker" ||
+        name == "RespawnMarker" || name == "TransitionPoint" || name == "RestBench" ||
+        name == "HeroCorpseMarker" || name == "StartManager"
+}
+
+fn points_from_fields(fields: [TreeField], want: str) -> Vec<Point2> {
+    let pts: Vec<Point2> = Vec.new()
+    let pending_x = 0.0
+    let has_x = false
+    for f in fields {
+        if f.path.contains(want) {
+            if f.path.ends_with(".x") {
+                pending_x = unitybundle.parse_f64_text(f.value)
+                has_x = true
+            } else if f.path.ends_with(".y") && has_x {
+                pts.push(Point2 { x: pending_x, y: unitybundle.parse_f64_text(f.value) })
+                has_x = false
+            }
+        }
+    }
+    pts
+}
+
+pub fn scan_entry(bytes: [u8], script_map: Map<i64, str>, mut scan: SceneScan) {
+    let types = match unitybundle.parse_types(bytes) { .Some(t) => t, .None => return }
+    let objs = match unitybundle.parse_objects(bytes) { .Some(o) => o, .None => return }
+    for o in objs {
+        let cid = o.class_id
+        if cid != 1 && cid != 4 && cid != 114 && cid != 58 && cid != 60 && cid != 61 && cid != 68 { continue }
+        let tid = o.type_id
+        if tid < 0 || tid.to_u64() >= types.len() { continue }
+        let nodes = types[tid.to_u64()].nodes
+        if nodes.len() == 0u64 { continue }
+        let fields = match unitybundle.read_object(bytes, nodes.view_of(), o.byte_start) {
+            .Some(f) => f,
+            .None => continue,
+        }
+        if cid == 1 {
+            scan.objects += 1u64
+            let name = unitybundle.field_suffix(fields.view_of(), "m_Name") ?? ""
+            if unitybundle.spawn_name_match(name) { scan.name_spawns.push(o.path_id) }
+            scan.go_names.insert(o.path_id, name.clone())
+        } else if cid == 4 {
+            if unitybundle.transform_from_object(fields.view_of(), o.path_id) is .Some(t) {
+                scan.transforms.push(t)
+            }
+        } else if cid == 114 {
+            let sid = unitybundle.parse_i64_text(unitybundle.field_suffix(fields.view_of(), "m_Script.m_PathID") ?? "0")
+            if script_map.lookup(sid) is .Some(sv) {
+                let sname = sv.clone()
+                if sname.len() > 0u64 {
+                    let prev = scan.scripts.lookup(sname) ?? 0u64
+                    scan.scripts.insert(sname.clone(), prev + 1u64)
+                    let go = unitybundle.parse_i64_text(unitybundle.field_suffix(fields.view_of(), "m_GameObject.m_PathID") ?? "0")
+                    if unitybundle.is_spawn_script(sname) {
+                        let ts = unitybundle.field_suffix(fields.view_of(), "targetScene") ?? ""
+                        let ep = unitybundle.field_suffix(fields.view_of(), "entryPoint") ?? ""
+                        scan.spawns.push(RawSpawn {
+                            script: sname.clone(),
+                            go_path_id: go,
+                            target_scene: ts.clone(),
+                            entry_point: ep.clone(),
+                        })
+                    }
+                    if sname == "HealthManager" {
+                        scan.enemies.push(RawEnemy { go_path_id: go })
+                    }
+                }
+            }
+        } else {
+            let go = unitybundle.parse_i64_text(unitybundle.field_suffix(fields.view_of(), "m_GameObject.m_PathID") ?? "0")
+            let ox = unitybundle.parse_f64_text(unitybundle.field_suffix(fields.view_of(), "m_Offset.x") ?? "0")
+            let oy = unitybundle.parse_f64_text(unitybundle.field_suffix(fields.view_of(), "m_Offset.y") ?? "0")
+            if cid == 61 {
+                let w = unitybundle.parse_f64_text(unitybundle.field_suffix(fields.view_of(), "m_Size.x") ?? "0")
+                let h = unitybundle.parse_f64_text(unitybundle.field_suffix(fields.view_of(), "m_Size.y") ?? "0")
+                scan.colliders.push(ColliderSpec { go_path_id: go, kind: 0, ox, oy, w, h, radius: 0.0, points: Vec.new<Point2>() })
+            } else if cid == 58 {
+                let r = unitybundle.parse_f64_text(unitybundle.field_suffix(fields.view_of(), "m_Radius") ?? "0.5")
+                scan.colliders.push(ColliderSpec { go_path_id: go, kind: 1, ox, oy, w: 0.0, h: 0.0, radius: r, points: Vec.new<Point2>() })
+            } else {
+                let pts = unitybundle.points_from_fields(fields.view_of(), "m_Points")
+                scan.colliders.push(ColliderSpec { go_path_id: go, kind: 2, ox, oy, w: 0.0, h: 0.0, radius: 0.0, points: pts })
+            }
+        }
+    }
+}
+
+// --- JSON output ------------------------------------------------------------
+
+@derive(std.Json) pub struct ColliderRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+@derive(std.Json) pub struct SpawnEntry {
+    pub name: str,
+    pub script: str,
+    pub x: f64,
+    pub y: f64,
+    @std.Json(omit_empty) pub target_scene: str,
+    @std.Json(omit_empty) pub entry_point: str,
+}
+
+@derive(std.Json) pub struct EnemyEntry {
+    pub name: str,
+    pub x: f64,
+    pub y: f64,
+}
+
+@derive(std.Json) pub struct SceneData {
+    pub name: str,
+    pub objects: u64,
+    pub colliders: Vec<ColliderRect>,
+    pub spawns: Vec<SpawnEntry>,
+    pub enemies: Vec<EnemyEntry>,
+    pub scripts: Map<str, u64>,
+}
+
+pub fn round3(v: f64) -> f64 {
+    let s = if v < 0.0 { -1.0 } else { 1.0 }
+    let a = if v < 0.0 { -v } else { v }
+    let r = (a * 1000.0 + 0.5).to_i64()
+    s * (r.to_f64() / 1000.0)
+}
+
+@derive(Copy) pub struct Bounds2 {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+    pub empty: bool,
+}
+
+pub fn bounds_add(b: Bounds2, m: Mat2D, px: f64, py: f64) -> Bounds2 {
+    let q = unitybundle.mat_apply(m, px, py)
+    if b.empty {
+        return Bounds2 { min_x: q.0, min_y: q.1, max_x: q.0, max_y: q.1, empty: false }
+    }
+    Bounds2 {
+        min_x: std.f64.min(b.min_x, q.0),
+        min_y: std.f64.min(b.min_y, q.1),
+        max_x: std.f64.max(b.max_x, q.0),
+        max_y: std.f64.max(b.max_y, q.1),
+        empty: false,
+    }
+}
+
+pub fn extract_scene(name: str, script_map: Map<i64, str>, bundle: [u8]) -> Option<SceneData> {
+    let entries = match unitybundle.read_entries(bundle) { .Some(e) => e, .None => return .None }
+    let payload = match unitybundle.read_payload(bundle) { .Some(p) => p, .None => return .None }
+    let scan = unitybundle.new_scan()
+    for e in entries {
+        if unitybundle.entry_bytes(payload.view_of(), e) is .Some(eb) {
+            unitybundle.scan_entry(eb.view_of(), script_map, mut scan)
+        }
+    }
+
+    let colliders: Vec<ColliderRect> = Vec.new()
+    for c in scan.colliders {
+        let m = unitybundle.go_matrix(scan.transforms.view_of(), c.go_path_id)
+        let a = Bounds2 { min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0, empty: true }
+        let b = a
+        if c.kind == 0 {
+            let hw = c.w / 2.0
+            let hh = c.h / 2.0
+            b = unitybundle.bounds_add(b, m, c.ox - hw, c.oy - hh)
+            b = unitybundle.bounds_add(b, m, c.ox + hw, c.oy - hh)
+            b = unitybundle.bounds_add(b, m, c.ox + hw, c.oy + hh)
+            b = unitybundle.bounds_add(b, m, c.ox - hw, c.oy + hh)
+        } else if c.kind == 1 {
+            let r = c.radius
+            b = unitybundle.bounds_add(b, m, c.ox - r, c.oy - r)
+            b = unitybundle.bounds_add(b, m, c.ox + r, c.oy - r)
+            b = unitybundle.bounds_add(b, m, c.ox + r, c.oy + r)
+            b = unitybundle.bounds_add(b, m, c.ox - r, c.oy + r)
+        } else {
+            for p in c.points {
+                b = unitybundle.bounds_add(b, m, c.ox + p.x, c.oy + p.y)
+            }
+        }
+        if !b.empty {
+            colliders.push(ColliderRect {
+                x: unitybundle.round3((b.min_x + b.max_x) / 2.0),
+                y: unitybundle.round3((b.min_y + b.max_y) / 2.0),
+                w: unitybundle.round3(std.f64.max(b.max_x - b.min_x, b.min_x - b.max_x)),
+                h: unitybundle.round3(std.f64.max(b.max_y - b.min_y, b.min_y - b.max_y)),
+            })
+        }
+    }
+
+    let spawns: Vec<SpawnEntry> = Vec.new()
+    for go in scan.name_spawns {
+        let label = scan.go_names.lookup(go) ?? ""
+        let m = unitybundle.go_matrix(scan.transforms.view_of(), go)
+        spawns.push(SpawnEntry {
+            name: label.clone(),
+            script: "",
+            x: unitybundle.round3(m.x),
+            y: unitybundle.round3(m.y),
+            target_scene: "",
+            entry_point: "",
+        })
+    }
+    for s in scan.spawns {
+        let label = scan.go_names.lookup(s.go_path_id) ?? s.script.clone()
+        let m = unitybundle.go_matrix(scan.transforms.view_of(), s.go_path_id)
+        spawns.push(SpawnEntry {
+            name: label.clone(),
+            script: s.script.clone(),
+            x: unitybundle.round3(m.x),
+            y: unitybundle.round3(m.y),
+            target_scene: s.target_scene.clone(),
+            entry_point: s.entry_point.clone(),
+        })
+    }
+    let merged: Vec<SpawnEntry> = Vec.new()
+    for s in spawns {
+        let dup = false
+        for i in 0..merged.len() {
+            if merged[i].name == s.name && merged[i].x == s.x && merged[i].y == s.y {
+                dup = true
+                if s.script.len() > 0u64 && merged[i].script.len() == 0u64 {
+                    merged[i] = s.clone()
+                }
+                break
+            }
+        }
+        if !dup { merged.push(s.clone()) }
+    }
+    merged.sort_by(|a, b| {
+        if a.y < b.y { return std.Ordering.Less }
+        if a.y > b.y { return std.Ordering.Greater }
+        if a.x < b.x { return std.Ordering.Less }
+        if a.x > b.x { return std.Ordering.Greater }
+        if a.name < b.name { return std.Ordering.Less }
+        if a.name > b.name { return std.Ordering.Greater }
+        std.Ordering.Equal
+    })
+
+    let enemies: Vec<EnemyEntry> = Vec.new()
+    for e in scan.enemies {
+        let label = scan.go_names.lookup(e.go_path_id) ?? ""
+        if label.len() == 0u64 { continue }
+        let m = unitybundle.go_matrix(scan.transforms.view_of(), e.go_path_id)
+        let ex = unitybundle.round3(m.x)
+        let ey = unitybundle.round3(m.y)
+        let dup = false
+        for i in 0..enemies.len() {
+            if enemies[i].name == label && enemies[i].x == ex && enemies[i].y == ey { dup = true; break }
+        }
+        if !dup {
+            enemies.push(EnemyEntry { name: label.clone(), x: ex, y: ey })
+        }
+    }
+
+    Option.Some(SceneData {
+        name: name.clone(),
+        objects: scan.objects,
+        colliders,
+        spawns: merged,
+        enemies,
+        scripts: scan.scripts,
+    })
+}

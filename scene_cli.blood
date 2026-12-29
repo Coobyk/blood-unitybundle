@@ -1,0 +1,99 @@
+namespace unitybundle
+
+// CLI: the blood replacement for tools/extract-scenes.py.
+//   extract-scenes [SCENE...] [--all] [--root DIR]
+// Writes assets/scenes/<name>.json relative to the repo root.
+
+fn say(msg: str) needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(msg)?
+    } catch { _ => {} }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let root = ""
+    let all = false
+    let names: Vec<str> = Vec.new()
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "--all" {
+            all = true
+        } else if a == "--root" {
+            if i + 1u64 < args.len() { root = args[i + 1u64].clone() }
+            i += 1u64
+        } else {
+            names.push(a)
+        }
+        i += 1u64
+    }
+    let base = if root.len() > 0u64 { root.clone() } else { ".".clone() }
+    let stream = "${base}/game/data/noarch/game/Hollow Knight Silksong_Data/StreamingAssets/aa/StandaloneLinux64"
+    let scenes_dir = "${stream}/scenes_scenes_scenes"
+    let mono_path = "${stream}/94696d22b6ed0a74097d1bd58feb4dce_monoscripts.bundle"
+    let out_dir = "${base}/assets/scenes"
+
+    if !(std.sys.Fs.exists(mono_path) ?? false) {
+        say("missing monoscripts bundle: ${mono_path}\n")
+        return 1u8
+    }
+    let mono = try { std.sys.Fs.read(mono_path)? } catch { _ => return 1u8 }
+    let script_map = match unitybundle.script_names_from_bundle(mono.view_of()) {
+        .Some(m) => m,
+        .None => {
+            say("failed to read monoscript names\n")
+            return 1u8
+        },
+    }
+    say("scripts: ${script_map.len()}\n")
+
+    let todo: Vec<str> = Vec.new()
+    if names.len() > 0u64 {
+        for n in names { todo.push(n.clone()) }
+    } else if all {
+        let listing = try { std.sys.Fs.list(scenes_dir)? } catch { _ => Vec.new<std.sys.DirEntry>() }
+        for d in listing {
+            let p = d.name.clone()
+            if p.ends_with(".bundle") {
+                todo.push(p[0..p.len() - 7u64].clone())
+            }
+        }
+        todo.sort()
+    } else {
+        todo.push("abyss_01".clone())
+        todo.push("demostart".clone())
+        todo.push("mosstown_01".clone())
+        todo.push("shellwood_01".clone())
+    }
+
+    try { std.sys.Fs.make_dir_all(out_dir)? } catch { _ => {} }
+
+    let ok = 0u64
+    let fail = 0u64
+    for n in todo {
+        let bundle_path = "${scenes_dir}/${n}.bundle"
+        if !(std.sys.Fs.exists(bundle_path) ?? false) {
+            say("missing ${n}\n")
+            fail += 1u64
+            continue
+        }
+        let bundle = try { std.sys.Fs.read(bundle_path)? } catch { _ => { fail += 1u64; continue } }
+        let data = match unitybundle.extract_scene(n.clone(), script_map, bundle.view_of()) {
+            .Some(d) => d,
+            .None => {
+                say("failed ${n}\n")
+                fail += 1u64
+                continue
+            },
+        }
+        let json = std.json.encode(data)
+        let pretty = try { std.json.format_pretty_with(json, std.json.PrettyOptions { indent: 1u64, max_output: 0u64 })? } catch { _ => json.clone() }
+        let target = "${out_dir}/${n}.json"
+        try { std.sys.write_text(target, pretty)? } catch { _ => {} }
+        say("${n} objects=${data.objects} colliders=${data.colliders.len()} spawns=${data.spawns.len()} scripts=${data.scripts.len()}\n")
+        ok += 1u64
+    }
+    let _ = ok
+    if fail == 0u64 { 0u8 } else { 1u8 }
+}
