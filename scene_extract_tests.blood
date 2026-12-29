@@ -52,6 +52,7 @@ test "extracts a real scene bundle like unitypy" {
                     assert d.colliders.len() == 134u64
                     assert d.spawns.len() == 33u64
                     assert d.enemies.len() == 1u64
+                    assert d.interactables.len() == 3u64
                     assert d.scripts.len() == 71u64
                     assert d.name == "abyss_01"
                 },

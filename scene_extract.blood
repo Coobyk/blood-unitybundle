@@ -238,6 +238,11 @@ pub struct RawEnemy {
     pub go_path_id: i64,
 }
 
+pub struct RawInteractable {
+    pub script: str,
+    pub go_path_id: i64,
+}
+
 pub struct SceneScan {
     pub objects: u64,
     pub go_names: Map<i64, str>,
@@ -245,6 +250,7 @@ pub struct SceneScan {
     pub transforms: Vec<TransformInfo>,
     pub spawns: Vec<RawSpawn>,
     pub enemies: Vec<RawEnemy>,
+    pub interactables: Vec<RawInteractable>,
     pub colliders: Vec<ColliderSpec>,
     pub scripts: Map<str, u64>,
 }
@@ -257,6 +263,7 @@ pub fn new_scan() -> SceneScan {
         transforms: Vec.new<TransformInfo>(),
         spawns: Vec.new<RawSpawn>(),
         enemies: Vec.new<RawEnemy>(),
+        interactables: Vec.new<RawInteractable>(),
         colliders: Vec.new<ColliderSpec>(),
         scripts: Map.new<str, u64>(),
     }
@@ -306,6 +313,20 @@ pub fn is_spawn_script(name: str) -> bool {
     name == "DamageHero" || name == "CollectableItemPickup" || name == "HazardRespawnMarker" ||
         name == "RespawnMarker" || name == "TransitionPoint" || name == "RestBench" ||
         name == "HeroCorpseMarker" || name == "StartManager"
+}
+
+// Scene objects that a level cares about beyond plain geometry: benches,
+// pickups, levers, gates, doors, shops, NPCs and breakables.
+pub fn is_interactable_script(name: str) -> bool {
+    name == "RestBench" || name == "BellBench" || name == "CollectableItemPickup" ||
+        name == "Lever" || name == "Lever_tk2d" || name == "JoinedLevers" ||
+        name == "Gate" || name == "TempGate" || name == "Trapdoor" || name == "InspectDoor" ||
+        name == "ShopOwner" || name == "SimpleQuestsShopOwner" ||
+        name == "BasicNPC" || name == "PlayMakerNPC" || name == "tk2dLookAnimNPC" || name == "Tk2dTalkAnimNPC" ||
+        name == "Breakable" || name == "BreakableHolder" || name == "BreakableTriggerBreak" ||
+        name == "RosaryCacheString" || name == "RosaryCacheHanging" || name == "RosaryCache" ||
+        name == "RosaryCacheShrine" || name == "ItemReceptacle" ||
+        name == "QuestBoardInteractable" || name == "SavedFleaActivator"
 }
 
 fn points_from_fields(fields: [TreeField], want: str) -> Vec<Point2> {
@@ -370,6 +391,9 @@ pub fn scan_entry(bytes: [u8], script_map: Map<i64, str>, mut scan: SceneScan) {
                     if sname == "HealthManager" {
                         scan.enemies.push(RawEnemy { go_path_id: go })
                     }
+                    if unitybundle.is_interactable_script(sname) {
+                        scan.interactables.push(RawInteractable { script: sname.clone(), go_path_id: go })
+                    }
                 }
             }
         } else {
@@ -415,12 +439,20 @@ pub fn scan_entry(bytes: [u8], script_map: Map<i64, str>, mut scan: SceneScan) {
     pub y: f64,
 }
 
+@derive(std.Json) pub struct InteractableEntry {
+    pub name: str,
+    pub script: str,
+    pub x: f64,
+    pub y: f64,
+}
+
 @derive(std.Json) pub struct SceneData {
     pub name: str,
     pub objects: u64,
     pub colliders: Vec<ColliderRect>,
     pub spawns: Vec<SpawnEntry>,
     pub enemies: Vec<EnemyEntry>,
+    pub interactables: Vec<InteractableEntry>,
     pub scripts: Map<str, u64>,
 }
 
@@ -561,12 +593,25 @@ pub fn extract_scene(name: str, script_map: Map<i64, str>, bundle: [u8]) -> Opti
         }
     }
 
+    let interactables: Vec<InteractableEntry> = Vec.new()
+    for it in scan.interactables {
+        let label = scan.go_names.lookup(it.go_path_id) ?? ""
+        let m = unitybundle.go_matrix(scan.transforms.view_of(), it.go_path_id)
+        interactables.push(InteractableEntry {
+            name: label.clone(),
+            script: it.script.clone(),
+            x: unitybundle.round3(m.x),
+            y: unitybundle.round3(m.y),
+        })
+    }
+
     Option.Some(SceneData {
         name: name.clone(),
         objects: scan.objects,
         colliders,
         spawns: merged,
         enemies,
+        interactables,
         scripts: scan.scripts,
     })
 }

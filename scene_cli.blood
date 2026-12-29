@@ -91,7 +91,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         let pretty = try { std.json.format_pretty_with(json, std.json.PrettyOptions { indent: 1u64, max_output: 0u64 })? } catch { _ => json.clone() }
         let target = "${out_dir}/${n}.json"
         try { std.sys.write_text(target, pretty)? } catch { _ => {} }
-        say("${n} objects=${data.objects} colliders=${data.colliders.len()} spawns=${data.spawns.len()} scripts=${data.scripts.len()}\n")
+        say("${n} objects=${data.objects} colliders=${data.colliders.len()} spawns=${data.spawns.len()} interactables=${data.interactables.len()} scripts=${data.scripts.len()}\n")
         ok += 1u64
     }
     let _ = ok
