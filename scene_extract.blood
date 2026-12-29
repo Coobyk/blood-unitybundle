@@ -236,6 +236,7 @@ pub struct RawSpawn {
 
 pub struct RawEnemy {
     pub go_path_id: i64,
+    pub hp: u64,
 }
 
 pub struct RawInteractable {
@@ -389,7 +390,8 @@ pub fn scan_entry(bytes: [u8], script_map: Map<i64, str>, mut scan: SceneScan) {
                         })
                     }
                     if sname == "HealthManager" {
-                        scan.enemies.push(RawEnemy { go_path_id: go })
+                        let hp = unitybundle.parse_f64_text(unitybundle.field_suffix(fields.view_of(), ".hp") ?? "0").to_u64()
+                        scan.enemies.push(RawEnemy { go_path_id: go, hp })
                     }
                     if unitybundle.is_interactable_script(sname) {
                         scan.interactables.push(RawInteractable { script: sname.clone(), go_path_id: go })
@@ -437,6 +439,7 @@ pub fn scan_entry(bytes: [u8], script_map: Map<i64, str>, mut scan: SceneScan) {
     pub name: str,
     pub x: f64,
     pub y: f64,
+    pub hp: u64,
 }
 
 @derive(std.Json) pub struct InteractableEntry {
@@ -589,7 +592,7 @@ pub fn extract_scene(name: str, script_map: Map<i64, str>, bundle: [u8]) -> Opti
             if enemies[i].name == label && enemies[i].x == ex && enemies[i].y == ey { dup = true; break }
         }
         if !dup {
-            enemies.push(EnemyEntry { name: label.clone(), x: ex, y: ey })
+            enemies.push(EnemyEntry { name: label.clone(), x: ex, y: ey, hp: e.hp })
         }
     }
 
