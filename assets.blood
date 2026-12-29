@@ -1,0 +1,28 @@
+namespace unitybundle
+
+// Helpers shared by the asset readers (TextAsset / Texture2D / AudioClip).
+
+pub fn field_suffix(fields: [TreeField], suffix: str) -> Option<str> {
+    for f in fields {
+        if f.path == suffix || f.path.ends_with(suffix) { return .Some(f.value.clone()) }
+    }
+    .None
+}
+
+pub fn field_prefix(fields: [TreeField], suffix: str) -> Option<str> {
+    for f in fields {
+        if f.path == suffix || f.path.ends_with(suffix) { return .Some(f.value.clone()) }
+    }
+    .None
+}
+
+// TextAsset: m_Name + m_Script.
+pub fn text_asset(bytes: [u8], nodes: [TypeNode], start: u64) -> Option<(str, str)> {
+    let fields = match unitybundle.read_object(bytes, nodes, start) {
+        .Some(f) => f,
+        .None => return .None,
+    }
+    let name = unitybundle.field_suffix(fields.view_of(), "m_Name") ?? ""
+    let script = unitybundle.field_suffix(fields.view_of(), "m_Script") ?? ""
+    .Some((name, script))
+}
