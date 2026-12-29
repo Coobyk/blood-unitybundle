@@ -30,8 +30,13 @@ pub fn align4(mut r: TreeReader) {
 }
 
 fn read_u(bytes: [u8], pos: u64, n: u64, big: bool) -> u64 {
-    if big { std.bytes.load_u64_be(bytes, pos) >> (64u64 - n * 8u64) }
-    else { std.bytes.load_u64_le(bytes, pos) & ((1u64 << (n * 8u64)) - 1u64) }
+    if n == 8u64 {
+        if big { std.bytes.load_u64_be(bytes, pos) } else { std.bytes.load_u64_le(bytes, pos) }
+    } else if big {
+        std.bytes.load_u64_be(bytes, pos) >> (64u64 - n * 8u64)
+    } else {
+        std.bytes.load_u64_le(bytes, pos) & ((1u64 << (n * 8u64)) - 1u64)
+    }
 }
 
 pub fn read_scalar_text(bytes: [u8], kind: str, mut r: TreeReader) -> str {

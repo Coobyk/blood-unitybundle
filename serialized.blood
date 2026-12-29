@@ -21,6 +21,14 @@ fn rd_u32_le(bytes: [u8], pos: u64, big: bool) -> u32 {
     if big { std.bytes.load_u32_be(bytes, pos) } else { std.bytes.load_u32_le(bytes, pos) }
 }
 
+fn rd_u64_at(bytes: [u8], pos: u64, big: bool) -> u64 {
+    if big {
+        (std.bytes.load_u32_be(bytes, pos).to_u64() << 32u32) | std.bytes.load_u32_be(bytes, pos + 4u64).to_u64()
+    } else {
+        std.bytes.load_u32_le(bytes, pos).to_u64() | (std.bytes.load_u32_le(bytes, pos + 4u64).to_u64() << 32u32)
+    }
+}
+
 fn rd_i32_le(bytes: [u8], pos: u64, big: bool) -> i32 {
     let v = unitybundle.rd_u32_le(bytes, pos, big)
     v.to_i32()
@@ -38,18 +46,16 @@ pub fn parse_header(bytes: [u8]) -> Option<SerializedHeader> {
     let metadata_size = if version >= 22u32 { unitybundle.rd_u32_le(bytes, pos, big) } else { metadata_size0 }
     if version >= 22u32 { pos += 4u64 }
     let file_size = if version >= 22u32 {
-        let lo = unitybundle.rd_u32_le(bytes, pos, big).to_u64()
-        let hi = unitybundle.rd_u32_le(bytes, pos + 4u64, big).to_u64()
+        let v = unitybundle.rd_u64_at(bytes, pos, big)
         pos += 8u64
-        (hi << 32u32) | lo
+        v
     } else {
         std.bytes.load_u32_be(bytes, 4u64).to_u64()
     }
     let data_offset = if version >= 22u32 {
-        let lo = unitybundle.rd_u32_le(bytes, pos, big).to_u64()
-        let hi = unitybundle.rd_u32_le(bytes, pos + 4u64, big).to_u64()
+        let v = unitybundle.rd_u64_at(bytes, pos, big)
         pos += 8u64
-        (hi << 32u32) | lo
+        v
     } else {
         std.bytes.load_u32_be(bytes, 12u64).to_u64()
     }
@@ -144,13 +150,9 @@ pub fn parse_objects(bytes: [u8]) -> Option<Vec<ObjectInfo>> {
     let k = 0u32
     while k < object_count {
         if pos + 24u64 > bytes.len { return .None }
-        let pid_lo = unitybundle.rd_u32_le(bytes, pos, !big).to_u64()
-        let pid_hi = unitybundle.rd_u32_le(bytes, pos + 4u64, !big).to_u64()
-        let path_id = ((pid_hi << 32u32) | pid_lo).to_i64()
+        let path_id = unitybundle.rd_u64_at(bytes, pos, !big).to_i64()
         pos += 8u64
-        let bs_lo = unitybundle.rd_u32_le(bytes, pos, !big).to_u64()
-        let bs_hi = unitybundle.rd_u32_le(bytes, pos + 4u64, !big).to_u64()
-        let byte_start = ((bs_hi << 32u32) | bs_lo) + h.data_offset
+        let byte_start = unitybundle.rd_u64_at(bytes, pos, !big) + h.data_offset
         pos += 8u64
         let byte_size = unitybundle.rd_u32_le(bytes, pos, !big)
         pos += 4u64
@@ -179,6 +181,9 @@ pub struct TypeEntry {
 }
 
 fn read_string_at(buf: [u8], off: u32) -> str {
+    if (off & 0x80000000u32) != 0u32 {
+        return unitybundle.common_string(off & 0x7FFFFFFFu32)
+    }
     let o = off.to_u64()
     if o >= buf.len { return "" }
     let end = buf.len
