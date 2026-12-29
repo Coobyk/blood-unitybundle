@@ -244,6 +244,10 @@ pub struct RawInteractable {
     pub go_path_id: i64,
 }
 
+pub struct RawDecor {
+    pub go_path_id: i64,
+}
+
 pub struct SceneScan {
     pub objects: u64,
     pub go_names: Map<i64, str>,
@@ -252,6 +256,7 @@ pub struct SceneScan {
     pub spawns: Vec<RawSpawn>,
     pub enemies: Vec<RawEnemy>,
     pub interactables: Vec<RawInteractable>,
+    pub decor: Vec<RawDecor>,
     pub colliders: Vec<ColliderSpec>,
     pub scripts: Map<str, u64>,
 }
@@ -265,6 +270,7 @@ pub fn new_scan() -> SceneScan {
         spawns: Vec.new<RawSpawn>(),
         enemies: Vec.new<RawEnemy>(),
         interactables: Vec.new<RawInteractable>(),
+        decor: Vec.new<RawDecor>(),
         colliders: Vec.new<ColliderSpec>(),
         scripts: Map.new<str, u64>(),
     }
@@ -353,7 +359,7 @@ pub fn scan_entry(bytes: [u8], script_map: Map<i64, str>, mut scan: SceneScan) {
     let objs = match unitybundle.parse_objects(bytes) { .Some(o) => o, .None => return }
     for o in objs {
         let cid = o.class_id
-        if cid != 1 && cid != 4 && cid != 114 && cid != 58 && cid != 60 && cid != 61 && cid != 68 { continue }
+        if cid != 1 && cid != 4 && cid != 114 && cid != 58 && cid != 60 && cid != 61 && cid != 68 && cid != 212 { continue }
         let tid = o.type_id
         if tid < 0 || tid.to_u64() >= types.len() { continue }
         let nodes = types[tid.to_u64()].nodes
@@ -398,6 +404,9 @@ pub fn scan_entry(bytes: [u8], script_map: Map<i64, str>, mut scan: SceneScan) {
                     }
                 }
             }
+        } else if cid == 212 {
+            let go = unitybundle.parse_i64_text(unitybundle.field_suffix(fields.view_of(), "m_GameObject.m_PathID") ?? "0")
+            scan.decor.push(RawDecor { go_path_id: go })
         } else {
             let go = unitybundle.parse_i64_text(unitybundle.field_suffix(fields.view_of(), "m_GameObject.m_PathID") ?? "0")
             let ox = unitybundle.parse_f64_text(unitybundle.field_suffix(fields.view_of(), "m_Offset.x") ?? "0")
@@ -442,6 +451,11 @@ pub fn scan_entry(bytes: [u8], script_map: Map<i64, str>, mut scan: SceneScan) {
     pub hp: u64,
 }
 
+@derive(std.Json) pub struct DecorEntry {
+    pub x: f64,
+    pub y: f64,
+}
+
 @derive(std.Json) pub struct InteractableEntry {
     pub name: str,
     pub script: str,
@@ -456,6 +470,7 @@ pub fn scan_entry(bytes: [u8], script_map: Map<i64, str>, mut scan: SceneScan) {
     pub spawns: Vec<SpawnEntry>,
     pub enemies: Vec<EnemyEntry>,
     pub interactables: Vec<InteractableEntry>,
+    pub decor: Vec<DecorEntry>,
     pub scripts: Map<str, u64>,
 }
 
@@ -608,6 +623,21 @@ pub fn extract_scene(name: str, script_map: Map<i64, str>, bundle: [u8]) -> Opti
         })
     }
 
+    let decor: Vec<DecorEntry> = Vec.new()
+    if scan.decor.len() > 0u64 {
+        let step = scan.decor.len() / 48u64 + 1u64
+        let di = 0u64
+        while di < scan.decor.len() {
+            if di % step == 0u64 {
+                let m = unitybundle.go_matrix(scan.transforms.view_of(), scan.decor[di].go_path_id)
+                if m.x != 0.0 || m.y != 0.0 {
+                    decor.push(DecorEntry { x: unitybundle.round3(m.x), y: unitybundle.round3(m.y) })
+                }
+            }
+            di += 1u64
+        }
+    }
+
     Option.Some(SceneData {
         name: name.clone(),
         objects: scan.objects,
@@ -615,6 +645,7 @@ pub fn extract_scene(name: str, script_map: Map<i64, str>, bundle: [u8]) -> Opti
         spawns: merged,
         enemies,
         interactables,
+        decor,
         scripts: scan.scripts,
     })
 }
